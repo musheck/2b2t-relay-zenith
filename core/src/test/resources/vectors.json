@@ -1,0 +1,72 @@
+{
+  "bundle_unverified": {
+    "created": 1766000000000,
+    "device": "AQEBAQEBAQEBAQEBAQEBAQ",
+    "ik_dh": "Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI",
+    "ik_sig": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+    "self": "KRG4Td21Xf8_P3RwMSDGT7GbWkhomkGB2FZ_CPwcZa-K-91TZArl9G0WX3j76EDjNJu0ffzbT0vLIfXet_zJBQ",
+    "uuid": "11111111-1111-1111-1111-111111111111",
+    "v": 1
+  },
+  "bundle_verified": {
+    "binding": "bnEbPq-R7QEqK5vfJ-ZllyojFHALcoPvrNWFwQdAIN36zpQHiVvnMgvotTF-unbyyeawxehp2bacoeDM1fR6guWmRNEP2QriyChMcH_wkJrEUh4iiIt-Ahb9uPGBVhoM_aAQoTTjA4kk1HPi51DbNLwSg5EmikCc9TuMqkZVU3m0VTFDMZGZ7CIyC-OZHa_Sj7Lh659j93B7TcYeBpxhj8fNHYdgg6eamdzRY9giEHPcN761TnNxEjtl89g8hNnGI9xJgewQMdoEmBc2g50L-TLQFBzsM5eNgNEOf3zSaG1L6k9DD3GzDsBMDCKj6PGmaLFvozhwpj5QSnhUlwciVQ",
+    "created": 1766000000000,
+    "device": "AQEBAQEBAQEBAQEBAQEBAQ",
+    "ik_dh": "Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI",
+    "ik_sig": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+    "mojang": {
+      "expires": 1800000000000,
+      "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0FuPfulXzbUkmYVt4fUVhu2ju2wc001fK7jKSm5ewoLm5XsJ0VkVFnPsarFSawhgE9rWKVFhLBwjvYQn_Eh9qs3btqn8Bdfcp0pTLFOc1oMBNBuwJ3_LuYJavgSurD-FlLJ431pDNmCBZ4Yu0NgJq7IyA-P94dR05fZc8rL0byfv13ZOYZRG5OM1Nr9cHZWbo3RWDBmVb1P7YW1kRewQp4YsPmKXqZnCCyEXJpesXAtNPYSFrYXqRvuxzl_36xeBJhRNg6g_9Vsy6p8tYOFZSbXYDVO7AS6-zxOEH6JR9SaPIhIhksRmkKX8ZpIJyLupAkhvA3zMAStDMIboiE5UtQIDAQAB",
+      "sig": "aLXxo2vE1MrFq5aWyvE05JY6MdGswfbTe50TRze3_-tIX5HoG8K8Qwj2CaOMT2kuvfpUQmTYgu3tJyldQIMnPRVqX1FJxZBkkRtdpUhhqF8C4hoOXj4v5uV_g9SpGnyQdhCPq8m6eOEQvdsMvAHq1NiZWpuS4cQ1yjRromTG-wp2yz7rEfYnZ2ASX3NVjScs-5_bQQ-HwC48Su1MyCYa-MG1SSRUFVRRXMY7YYwogcAD7Osv9mcTxK0YElfNZBJ6XDcIaJ0u6QwfRVCiZkxwf9OSF8Ax1klXizlM3YtjX-JwwhGGN9iuKARXwmVDwH5lkJyQKGnUrrTUUtvIDkNsVA"
+    },
+    "self": "KRG4Td21Xf8_P3RwMSDGT7GbWkhomkGB2FZ_CPwcZa-K-91TZArl9G0WX3j76EDjNJu0ffzbT0vLIfXet_zJBQ",
+    "uuid": "11111111-1111-1111-1111-111111111111",
+    "v": 1
+  },
+  "cert_expires": 1800000000000,
+  "cert_signature": "aLXxo2vE1MrFq5aWyvE05JY6MdGswfbTe50TRze3_-tIX5HoG8K8Qwj2CaOMT2kuvfpUQmTYgu3tJyldQIMnPRVqX1FJxZBkkRtdpUhhqF8C4hoOXj4v5uV_g9SpGnyQdhCPq8m6eOEQvdsMvAHq1NiZWpuS4cQ1yjRromTG-wp2yz7rEfYnZ2ASX3NVjScs-5_bQQ-HwC48Su1MyCYa-MG1SSRUFVRRXMY7YYwogcAD7Osv9mcTxK0YElfNZBJ6XDcIaJ0u6QwfRVCiZkxwf9OSF8Ax1klXizlM3YtjX-JwwhGGN9iuKARXwmVDwH5lkJyQKGnUrrTUUtvIDkNsVA",
+  "created": 1766000000000,
+  "envelope": "AQEBAQEBAQEBAQEBAQEBAQEBMjIyMjIyMjIyMjIyMjIyMllp-gK_TCy4sj9i4m_t12yxsuf_FIlV_-_YvcjDoQQ_AEog7aCDFnOKrg_xAt88HQtqNVKK4NFZPQa-HTVWL9r2cBm_PXkVdIcjo1EwMmWbBs7uBuM13d7elnZZzCYFmZwclDdZB9VdOqT36A",
+  "mc_hex": [
+    {
+      "expected": "4ed1f46bbe04bc756bcb17c0c7ce3e4632f06a48",
+      "input": "Notch"
+    },
+    {
+      "expected": "-7c9d5b0044c130109a5d7b5fb5c317c02b4e28c1",
+      "input": "jeb_"
+    },
+    {
+      "expected": "88e16a1019277b15d58faf0541e11910eb756f6",
+      "input": "simon"
+    }
+  ],
+  "message_id": "CQkJCQkJCQkJCQkJCQkJCQ",
+  "mojang_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvINUKKFhmQr5rmVNy9WlNC9-O-Dk4xV7MI4g-uKXE3ALQp_vA66gmnbuxW_A4QgIhlPYyI_9RP7FLMjs6nwjdGgOeAbvM9HbaX2RKIzVl_N8N35NZmT5N95Z72qCxHN8VADFYhXOGvIaZfAsAiyc2Hh22npGh24mu3D-1xexQdZwNvRAaJwT8NIZR283KHB5-D5lq-GrAHUZLpIEJ-1E7wax5wlswR7-p6sKC0lvg7tlYt8lMbglxZk64bholmd8NslUKhuwwy9_kBAe8I4S4J1I23gz9DPeUEpZ3PGCgJa6t1tiB4mGYSVORcK7CN5d3Z5EELABzsADLIIkFHlAWwIDAQAB",
+  "plaintext": "AQEAAAGbLc18AAkJCQkJCQkJCQkJCQkJCQkiIiIiIiIiIiIiIiIiIiIicGVhcmwgbWUgcGxzIOKciQ",
+  "profile_private_key": "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDQW49-6VfNtSSZhW3h9RWG7aO7bBzTTV8ruMpKbl7CgublewnRWRUWc-xqsVJrCGAT2tYpUWEsHCO9hCf8SH2qzdu2qfwF19ynSlMsU5zWgwE0G7Anf8u5glq-BK6sP4WUsnjfWkM2YIFnhi7Q2AmrsjID4_3h1HTl9lzysvRvJ-_Xdk5hlEbk4zU2v1wdlZujdFYMGZVvU_thbWRF7BCnhiw-YpepmcILIRcml6xcC009hIWthepG-7HOX_frF4EmFE2DqD_1WzLqny1g4VlJtdgNU7sBLr7PE4QfolH1Jo8iEiGSxGaQpfxmkgnIu6kCSG8DfMwBK0MwhuiITlS1AgMBAAECggEASjgjUHDsbwFUrT8jWjcEWRDznwKu7fIEsb1cidDw_lbEyv_eCm2yHlJi58qMckYEe24blZJAjAbmEE8wMyTbZul3l4TLmoU_O3Q1VnfeSWdXGWm3gQp71nQBwOhIFGF4QvSkK-OqR4du8SKSMKCUKU4LlOk0-anFjlkI2Qc4HRO2gneodovU86-cwk0f8jsK25Rtzm6MDk6m4Tfy_u_WpSSsNF0buK8RfGrSy1womLhuIh65t9BwVMA-Rkag7-BHFr41ViNc6c5zGcPv9ZRdVleBTqK7EFrlmca4jTnso3vVt9FKZ2DwPjiEgJGSsVuu4rvyrzQblZOPeh7PyHkSDQKBgQDRmgKnKrTXvc2v8oHFvZPNPV89tRpcgKRZBvoxFXDuQGYvbwdAYZoV53VQY_7V_0Ql17eJhn24-YkM0gHtWl-3w1NzHtNcSk6JT4VompZH5P4RBc89ig-32FP-vLNylzU751ZNe1OqFhA0rGFHXWQoMu7joz1kVUivrfS6jgEzgwKBgQD-ew5-O3x410SJpJaxp4bujhgQB3fSDSyy4WNJOKFo_aaoEJQtL20kwmkfgWp8GmD8XHsxFxMoLUGoyQls-qhWBhZ8PIj4tb-NDyRSJyFERIYKLuryvsMccyGeaUyRKhGNQ9in0JBPtLUMEO4mQQf0GfEk4CggaD7ao3-jIoEJZwKBgGzBYcEFWsJanKA_z3Af1tH2lzV4g84dfakoAqd3PZqR1bOlA3k3a3EUIP3udKrrAZw1GumD3DYfXCpHyXIzo1jBQ8qG4xqO_8MlfM5y76ksO1vvzMFcop085RBXLzE1Hg0QEuqvJBEr04rRKsSRw8dL7kI1UESAL-_f7gziY-MrAoGBAIxj4PP850dXIwV4WnY5wLO8ikPViuHDyOQKeZa8ejeMr7NKKiTfZCwCYLIz2EYM23J9pqzHWRcyGGYAOoX3poSGqULytnHW-ozcTKJR2gVqdDQL_Cvc15DLZ0GYP9hZyAMR6eVypxqBy9uTP361I6kj4qgATcLLH9nIlzKtZ1iDAoGBAKUjaCjXrZyY8TZF4KDqsH4ORSL_v44w3FXbIkMntdDL6nxFdqfcZfYAsDa4CuvBi0BbUFLFlQOFBjjSokidA1OwSB1lila995yTW9NblqlBObyFh0udkp2rlCLnc_CaPbMv1rA4r7TNJGUBl2w5h2vGBYgkrvLp100KmsddGSw1",
+  "profile_public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0FuPfulXzbUkmYVt4fUVhu2ju2wc001fK7jKSm5ewoLm5XsJ0VkVFnPsarFSawhgE9rWKVFhLBwjvYQn_Eh9qs3btqn8Bdfcp0pTLFOc1oMBNBuwJ3_LuYJavgSurD-FlLJ431pDNmCBZ4Yu0NgJq7IyA-P94dR05fZc8rL0byfv13ZOYZRG5OM1Nr9cHZWbo3RWDBmVb1P7YW1kRewQp4YsPmKXqZnCCyEXJpesXAtNPYSFrYXqRvuxzl_36xeBJhRNg6g_9Vsy6p8tYOFZSbXYDVO7AS6-zxOEH6JR9SaPIhIhksRmkKX8ZpIJyLupAkhvA3zMAStDMIboiE5UtQIDAQAB",
+  "recipient": {
+    "device": "MjIyMjIyMjIyMjIyMjIyMg",
+    "dh_secret": "NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ",
+    "ik_dh": "_8lRqm8voDCW0dG1eXNbL2-EAZ_i9heqZf89aHBfJSc",
+    "ik_sig": "F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4",
+    "sig_secret": "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM"
+  },
+  "recipient_uuid": "22222222-2222-2222-2222-222222222222",
+  "sender": {
+    "device": "AQEBAQEBAQEBAQEBAQEBAQ",
+    "dh_secret": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+    "ik_dh": "Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI",
+    "ik_sig": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+    "sig_secret": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
+  },
+  "sender_uuid": "11111111-1111-1111-1111-111111111111",
+  "server_id": {
+    "expected": "1a4a9e08f490a35aa11f98159a50fac9f1eaef7",
+    "fingerprint": "ajgD1fBZkCocba-8m6RykhL3yqwIY0zDrnaydSnwOCc",
+    "host": "Relay.MUSHECK.dev",
+    "nonce": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+  },
+  "text": "pearl me pls ✉"
+}
