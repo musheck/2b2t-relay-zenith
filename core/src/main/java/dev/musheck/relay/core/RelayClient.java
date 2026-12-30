@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -32,6 +33,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -41,11 +43,17 @@ import java.util.concurrent.atomic.AtomicLong;
  * All methods are thread-safe; callbacks arrive on the client's own threads.
  */
 public final class RelayClient {
-    static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+    static final Gson GSON = new GsonBuilder().disableHtmlEscaping()
+            .registerTypeAdapter(Pins.Device.class, Pins.DEVICE_JSON).create();
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
     private static final long MAX_AGE_MS = 7L * 86_400_000L;
     private static final long MAX_FUTURE_MS = 5L * 60_000L;
     private static final int WATCH_MAX = 200;
+    /** How often to ask Mojang for its signing keys again while they are unavailable. */
+    private static final long MOJANG_RETRY_MS = 30_000;
+    /** How often messages that could not be checked yet are tried again. */
+    private static final long DEFERRED_RETRY_MS = 20_000;
+    private static final int DEFERRED_MAX = 2000;
 
     /** The player's Minecraft session, provided by the game or the proxy. */
     public interface Session {
@@ -65,7 +73,21 @@ public final class RelayClient {
 
         default void onPresence(UUID uuid, boolean online) {}
 
+        /** Background information, for the log. */
         default void onNotice(String text) {}
+
+        /**
+         * Something the user should see: a blocked or dropped message, a new or unverified device,
+         * a name that changed hands, state that could not be saved.
+         */
+        default void onWarning(String text) {
+            onNotice(text);
+        }
+
+        /** A message from {@code from} was not shown because its device is not trusted. */
+        default void onBlocked(UUID from, String text) {
+            onWarning(text);
+        }
 
         default void onDisconnected(String reason) {}
     }
@@ -74,6 +96,10 @@ public final class RelayClient {
 
     public record SendResult(String id, int online, int devices, List<String> notes) {}
 
+    /**
+     * @param devices every valid device the relay lists, used or not
+     * @param notes things to tell the user that were not shown in this session yet
+     */
     public record Peer(UUID uuid, String name, List<Pins.Decision> devices, List<Bundle> bundles, List<String> notes) {}
 
     public static final class Config {
@@ -94,6 +120,17 @@ public final class RelayClient {
         }
     }
 
+    private static final class Blocked extends RuntimeException {
+        final UUID from;
+        final String device;
+
+        Blocked(UUID from, String device, String message) {
+            super(message);
+            this.from = from;
+            this.device = device;
+        }
+    }
+
     /** A temporary problem (network, timeout); retrying later may work. */
     public static final class TransientException extends RuntimeException {
         public TransientException(String message) {
@@ -109,7 +146,15 @@ public final class RelayClient {
     private final Pins pins;
     private final SeenCache seen;
     private final ExecutorService sendExec = Executors.newSingleThreadExecutor(daemon("relay-send"));
-    private final ExecutorService procExec = Executors.newSingleThreadExecutor(daemon("relay-incoming"));
+    private final ScheduledExecutorService procExec = Executors.newSingleThreadScheduledExecutor(daemon("relay-incoming"));
+    /** Messages that could not be checked yet (temporary problem); only touched on procExec. */
+    private final ArrayDeque<JsonObject> deferred = new ArrayDeque<>();
+    private boolean retryScheduled;
+    /** Sender devices whose blocked messages were already reported in this session. */
+    private final java.util.Set<String> blockedReported = ConcurrentHashMap.newKeySet();
+    private final Object saveLock = new Object();
+    private String pinsSaved = "";
+    private long mojangTriedMs;
     private final Map<String, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
     private final AtomicLong nextRid = new AtomicLong(1);
     private final AtomicBoolean closed = new AtomicBoolean();
@@ -145,11 +190,17 @@ public final class RelayClient {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 Files.createDirectories(config.stateDir);
-                DeviceKeys keys = loadOrCreateKeys(config.stateDir.resolve("device.json"));
-                Pins pins = readJson(config.stateDir.resolve("pins.json"), Pins.class, new Pins());
-                SeenCache seen = readJson(config.stateDir.resolve("seen.json"), SeenCache.class, new SeenCache());
+                Path keyFile = config.stateDir.resolve("device.json");
+                boolean newDevice = !Files.exists(keyFile);
+                DeviceKeys keys = loadOrCreateKeys(keyFile);
+                List<String> problems = new ArrayList<>();
+                Pins pins = loadPins(config.stateDir.resolve("pins.json"), problems);
+                SeenCache seen = loadSeen(config.stateDir.resolve("seen.json"), newDevice, problems);
                 RelayClient c = new RelayClient(config, session, listener, keys, pins, seen);
-                c.pins.noteName(session.name(), session.uuid());
+                problems.forEach(listener::onWarning);
+                c.noteName(session.name(), session.uuid());
+                c.pins.pinOwn(session.uuid(), keys.device, keys.ikSig());
+                c.savePins();
                 c.login();
                 return c;
             } catch (IOException e) {
@@ -169,15 +220,20 @@ public final class RelayClient {
         if (uri.getRawUserInfo() != null || uri.getHost() == null) {
             throw new IllegalArgumentException("relay URL must be wss://host[:port]/path");
         }
-        return uri.getHost().toLowerCase(Locale.ROOT);
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        // Without TLS anyone on the network path is "the relay". Only for local testing.
+        if ("ws".equals(uri.getScheme()) && !host.equals("localhost") && !host.equals("127.0.0.1") && !host.equals("[::1]")) {
+            throw new IllegalArgumentException("ws:// (no encryption) is only allowed for localhost; use wss://");
+        }
+        return host;
     }
 
     private void login() throws IOException, InterruptedException {
         String host = host(config.relayUrl);
         try {
-            mojangKeys = MojangKeys.fromPublicKeysJson(httpGet(config.servicesUrl + "/publickeys"));
-        } catch (Exception e) {
-            listener.onNotice("could not fetch Mojang's public keys; contacts will show as unverified");
+            mojangKeys();
+        } catch (TransientException e) {
+            listener.onNotice(e.getMessage() + "; messages wait until they are available");
         }
         MojangKeys.PlayerCertificate cert = session.certificate().orElse(null);
         if (cert == null) listener.onNotice("no Mojang profile key available; this device will be unverified");
@@ -199,9 +255,7 @@ public final class RelayClient {
             auth.add("bundle", GSON.toJsonTree(bundle));
             send(auth).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
             JsonObject r = ready.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
-            if ("error".equals(r.get("t").getAsString())) {
-                throw new RelayException(r.get("code").getAsString(), r.get("msg").getAsString());
-            }
+            if ("error".equals(r.get("t").getAsString())) throw relayError(r);
             verified = r.has("verified") && r.get("verified").getAsBoolean();
         } catch (RelayException e) {
             close();
@@ -213,8 +267,47 @@ public final class RelayClient {
         }
     }
 
+    /** Whether the relay reports this device as Mojang-verified (other players check it themselves). */
     public boolean verified() {
         return verified;
+    }
+
+    /** Relay errors carry text chosen by the relay: never let it inject formatting or extra lines. */
+    private static RelayException relayError(JsonObject r) {
+        return new RelayException(Codec.cleanText(r.get("code").getAsString()), Codec.cleanText(r.get("msg").getAsString()));
+    }
+
+    /**
+     * Mojang's signing keys. Without them no device can be verified, so nothing is sent or accepted
+     * until they are available: this throws a TransientException then.
+     */
+    private MojangKeys mojangKeys() {
+        MojangKeys k = mojangKeys;
+        if (!k.isEmpty()) return k;
+        synchronized (this) {
+            if (!mojangKeys.isEmpty()) return mojangKeys;
+            long now = System.currentTimeMillis();
+            if (now - mojangTriedMs < MOJANG_RETRY_MS) {
+                throw new TransientException("Mojang's signing keys are not available yet");
+            }
+            mojangTriedMs = now;
+            try {
+                mojangKeys = MojangKeys.fromPublicKeysJson(httpGet(config.servicesUrl + "/publickeys"));
+                return mojangKeys;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new TransientException("interrupted");
+            } catch (Exception e) {
+                throw new TransientException("could not fetch Mojang's signing keys (" + e.getMessage() + ")");
+            }
+        }
+    }
+
+    /** Records a Mojang-confirmed name and warns the user if it changed hands. */
+    private void noteName(String name, UUID uuid) {
+        String warning = pins.noteName(name, uuid);
+        if (warning != null) listener.onWarning(warning);
+        savePins();
     }
 
     public UUID uuid() {
@@ -284,9 +377,9 @@ public final class RelayClient {
                 }
             }
             switch (t) {
-                case "msg" -> procExec.execute(() -> processIncoming(m));
+                case "msg" -> procExec.execute(() -> onDelivered(m));
                 case "presence" -> onPresence(Codec.parseUuid(m.get("uuid").getAsString()), m.get("online").getAsBoolean());
-                case "error" -> listener.onNotice("relay: " + m.get("msg").getAsString());
+                case "error" -> listener.onNotice("relay: " + Codec.cleanText(m.get("msg").getAsString()));
                 default -> {}
             }
         }
@@ -346,9 +439,7 @@ public final class RelayClient {
                         if (c instanceof RuntimeException re && !(c instanceof java.util.concurrent.TimeoutException)) throw re;
                         throw new TransientException("request timed out");
                     }
-                    if ("error".equals(r.get("t").getAsString())) {
-                        throw new RelayException(r.get("code").getAsString(), r.get("msg").getAsString());
-                    }
+                    if ("error".equals(r.get("t").getAsString())) throw relayError(r);
                     return r;
                 });
     }
@@ -414,8 +505,9 @@ public final class RelayClient {
                 if (r.statusCode() != 200) throw new TransientException("Mojang name lookup failed (HTTP " + r.statusCode() + ")");
                 JsonObject p = JsonParser.parseString(r.body()).getAsJsonObject();
                 UUID u = Codec.parseUuid(p.get("id").getAsString());
-                pins.noteName(p.get("name").getAsString(), u);
-                savePins();
+                String confirmed = p.get("name").getAsString();
+                if (!Codec.isValidUsername(confirmed)) throw new TransientException("Mojang returned an unusable name");
+                noteName(confirmed, u);
                 return u;
             } catch (IOException e) {
                 throw new TransientException("Mojang name lookup failed: " + e.getMessage());
@@ -435,9 +527,10 @@ public final class RelayClient {
                     .getAsJsonObject();
             if (Codec.parseUuid(p.get("id").getAsString()).equals(u)) {
                 String name = p.get("name").getAsString();
-                pins.noteName(name, u);
-                savePins();
-                return name;
+                if (Codec.isValidUsername(name)) {
+                    noteName(name, u);
+                    return name;
+                }
             }
         } catch (Exception e) {
             // fall through
@@ -456,35 +549,73 @@ public final class RelayClient {
             }
             List<Bundle> bundles = new ArrayList<>();
             for (JsonElement e : r.getAsJsonArray("devices")) bundles.add(GSON.fromJson(e, Bundle.class));
-            List<Pins.Decision> decisions = pins.evaluate(u, bundles, mojangKeys, System.currentTimeMillis());
+            List<Pins.Decision> decisions = pins.evaluate(u, bundles, mojangKeys(), System.currentTimeMillis());
             savePins();
             String name = displayName(u);
             List<String> notes = new ArrayList<>();
             for (Pins.Decision d : decisions) {
-                if (d.note() != null) notes.add(name + " device " + Codec.b64(Arrays.copyOf(d.bundle().device(), 4)) + ": " + d.note());
+                if (d.fresh()) notes.add(name + " device " + shortId(d.bundle().device()) + ": " + d.note());
             }
             return new Peer(u, name, decisions, bundles, notes);
         });
     }
 
-    public CompletableFuture<Peer> trust(UUID u) {
-        return lookup(u).thenCompose(p -> {
-            pins.trustAll(u, p.bundles(), mojangKeys, System.currentTimeMillis());
-            savePins();
-            return lookup(u);
+    /** The first characters of a device id, as shown to the user and accepted by {@link #trust}. */
+    public static String shortId(byte[] device) {
+        return Codec.b64(device).substring(0, 8);
+    }
+
+    /**
+     * Trusts one device of a player by hand. {@code device} is its id, or the start of it, exactly
+     * as {@link #lookup} lists it: the user approves a device they were shown, never "whatever the
+     * relay lists right now". Meant for devices that are not Mojang-verified, after comparing
+     * safety numbers. Completes with the full id of the trusted device, or fails with
+     * RelayException("no_such_device").
+     */
+    public CompletableFuture<String> trust(UUID u, String device) {
+        return lookup(u).thenApply(p -> {
+            try {
+                String id = pins.trustDevice(u, p.bundles(), device, System.currentTimeMillis());
+                savePins();
+                return id;
+            } catch (IllegalArgumentException e) {
+                throw new RelayException("no_such_device", e.getMessage());
+            }
         });
     }
 
+    /** Takes back every trust given by hand for a player. Returns how many devices that was. */
+    public int untrust(UUID u) {
+        int n = pins.untrust(u);
+        savePins();
+        return n;
+    }
+
+    /**
+     * The safety number to compare with a player over another channel. It covers this device and
+     * every device the relay lists for both accounts, used or not, so both players get the same
+     * number only if they see the same devices. Fails with RelayException("no_devices") when the
+     * other player has none: there is nothing to compare then.
+     */
     public CompletableFuture<String> safetyNumber(UUID u) {
-        return lookup(u).thenCombine(lookup(session.uuid()), (them, me) -> Pins.safetyNumber(
-                me.devices().stream().filter(Pins.Decision::accepted).map(d -> d.bundle().ikSig()).toList(),
-                them.devices().stream().filter(Pins.Decision::accepted).map(d -> d.bundle().ikSig()).toList()));
+        if (u.equals(session.uuid())) {
+            return CompletableFuture.failedFuture(new RelayException("bad_request", "a safety number is between you and another player"));
+        }
+        return lookup(u).thenCombine(lookup(session.uuid()), (them, me) -> {
+            List<byte[]> mine = new ArrayList<>(me.devices().stream().map(d -> d.bundle().ikSig()).toList());
+            mine.add(keys.ikSig()); // our own key comes from this device, never from the relay's list
+            String n = Pins.safetyNumber(session.uuid(), mine, u, them.devices().stream().map(d -> d.bundle().ikSig()).toList());
+            if (n == null) throw new RelayException("no_devices", them.name() + " has no devices on this relay, so there is nothing to compare");
+            return n;
+        });
     }
 
     // ---- sending --------------------------------------------------------------------------------
 
     /** Encrypts and sends a text message. Fails with RelayException("no_trusted_devices") if none. */
-    public CompletableFuture<SendResult> sendText(UUID to, String text) {
+    public CompletableFuture<SendResult> sendText(UUID to, String rawText) {
+        String text = Codec.cleanText(rawText);
+        if (text.isBlank()) return CompletableFuture.failedFuture(new RelayException("bad_request", "nothing to send"));
         CompletableFuture<Peer> self = to.equals(session.uuid())
                 ? CompletableFuture.completedFuture(null)
                 : lookup(session.uuid()).exceptionally(t -> null);
@@ -495,7 +626,9 @@ public final class RelayClient {
                 if (d.accepted()) recipients.add(new Envelope.Party(to, d.bundle().device(), d.bundle().ikDh()));
             }
             if (recipients.isEmpty()) {
-                throw new RelayException("no_trusted_devices", peer.name() + " has no device we trust yet (see /relay trust)");
+                throw new RelayException("no_trusted_devices", peer.name().equals(to.toString()) || peer.devices().isEmpty()
+                        ? peer.name() + " has no device on this relay"
+                        : peer.name() + " has no Mojang-verified device on this relay (see /relay devices and /relay trust)");
             }
             if (me != null) {
                 notes.addAll(me.notes());
@@ -520,33 +653,67 @@ public final class RelayClient {
 
     // ---- receiving ------------------------------------------------------------------------------
 
-    private void processIncoming(JsonObject m) {
-        String id = m.get("id").getAsString();
+    /**
+     * Handles one delivered message (on procExec). Temporary trouble (network, Mojang, the relay's
+     * storage) must not cost a message: it is only confirmed, which deletes it on the relay, once
+     * the outcome is final. Until then it is kept here and tried again.
+     *
+     * @return false if the message could not be checked yet
+     */
+    private boolean processIncoming(JsonObject m, boolean announce) {
         Incoming result = null;
-        boolean ack = true;
         try {
             result = decrypt(m);
-        } catch (TransientException e) {
-            ack = false; // leave it queued; it is delivered again at the next login
-            listener.onNotice("could not process a message yet (" + e.getMessage() + ")");
         } catch (RuntimeException e) {
             Throwable c = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
-            if (c instanceof TransientException) {
-                ack = false;
-                listener.onNotice("could not process a message yet (" + c.getMessage() + ")");
+            boolean temporary = c instanceof TransientException
+                    || (c instanceof RelayException r && (r.code.equals("internal") || r.code.equals("rate_limited")));
+            if (temporary) {
+                if (announce) listener.onNotice("a message is waiting: " + c.getMessage());
+                return false;
+            }
+            // Bad crypto, a replay or an untrusted sender will never get better.
+            if (c instanceof Blocked b) {
+                // Once per device and session, so an untrusted sender cannot flood the chat.
+                if (blockedReported.add(b.from + "/" + b.device)) listener.onBlocked(b.from, b.getMessage());
             } else {
-                listener.onNotice("dropped a message: " + c.getMessage());
+                listener.onWarning("dropped a message: " + c.getMessage());
             }
         }
-        if (ack) {
-            JsonObject a = new JsonObject();
-            a.addProperty("t", "ack");
-            JsonArray ids = new JsonArray();
-            ids.add(id);
-            a.add("ids", ids);
-            if (!closed.get()) send(a);
-        }
+        JsonObject a = new JsonObject();
+        a.addProperty("t", "ack");
+        JsonArray ids = new JsonArray();
+        ids.add(m.get("id").getAsString());
+        a.add("ids", ids);
+        if (!closed.get()) send(a);
         if (result != null) listener.onMessage(result);
+        return true;
+    }
+
+    private void onDelivered(JsonObject m) {
+        if (!deferred.isEmpty() || !processIncoming(m, true)) {
+            if (deferred.size() < DEFERRED_MAX) deferred.add(m); // beyond that it still waits on the relay
+            scheduleRetry();
+        }
+    }
+
+    private void scheduleRetry() {
+        if (retryScheduled || closed.get()) return;
+        retryScheduled = true;
+        try {
+            procExec.schedule(() -> {
+                retryScheduled = false;
+                while (!deferred.isEmpty() && !closed.get()) {
+                    if (!processIncoming(deferred.peek(), false)) {
+                        scheduleRetry();
+                        return;
+                    }
+                    deferred.poll();
+                }
+            }, DEFERRED_RETRY_MS, TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // shutting down
+        }
     }
 
     private Incoming decrypt(JsonObject m) {
@@ -561,9 +728,10 @@ public final class RelayClient {
         }
         if (decision == null) throw new ProtocolException("sender device unknown");
         if (!decision.accepted()) {
-            throw new ProtocolException("blocked a message from " + peer.name() + ": "
-                    + (decision.note() == null ? "device not trusted" : decision.note())
-                    + " (after checking with them, /relay trust " + peer.name() + " and ask them to resend)");
+            throw new Blocked(from, shortId(fromDevice), "blocked a message from " + peer.name() + ": their device " + shortId(fromDevice) + " is "
+                    + (decision.note() == null ? "not trusted" : decision.note())
+                    + ". If you know it is really them: /relay verify " + peer.name() + ", then /relay trust " + peer.name()
+                    + " " + shortId(fromDevice) + " and ask them to resend.");
         }
         Envelope.Party sender = new Envelope.Party(from, fromDevice, decision.bundle().ikDh());
         Envelope.Plaintext pt = Envelope.Plaintext.decode(env.open(keys, session.uuid(), sender, id));
@@ -571,7 +739,8 @@ public final class RelayClient {
         boolean fromSelf = from.equals(session.uuid());
         if (!fromSelf && !pt.to().equals(session.uuid())) throw new ProtocolException("message was addressed to someone else");
         long now = System.currentTimeMillis();
-        if (now - pt.timestampMs() > MAX_AGE_MS || pt.timestampMs() - now > MAX_FUTURE_MS) {
+        // Compared without subtracting the sender's value: an extreme timestamp must not overflow.
+        if (pt.timestampMs() < now - MAX_AGE_MS || pt.timestampMs() > now + MAX_FUTURE_MS) {
             throw new ProtocolException("timestamp outside the allowed window");
         }
         switch (seen.insert(id, pt.timestampMs(), now)) {
@@ -581,8 +750,10 @@ public final class RelayClient {
             case TOO_OLD -> throw new ProtocolException("older than our replay window");
             case NEW -> saveSeen();
         }
+        // A new device of the sender was accepted while receiving: say so, never silently.
+        peer.notes().forEach(listener::onWarning);
         String warning = decision.trust() == Bundle.Trust.UNVERIFIED
-                ? "sender device is not Mojang-verified (trusted on first use)" : null;
+                ? "sender device is not Mojang-verified (you trusted it by hand)" : null;
         return new Incoming(Codec.b64(id), from, peer.name(), pt.to(), pt.text(), pt.timestampMs(), fromSelf, warning);
     }
 
@@ -604,51 +775,107 @@ public final class RelayClient {
         return k;
     }
 
-    private static <T> T readJson(Path file, Class<T> type, T fallback) {
+    /**
+     * Reads saved pins. A file that exists but cannot be read is moved aside (never overwritten)
+     * and reported; the client then starts without saved trust, which is the safe direction:
+     * nothing is trusted that was not verified.
+     */
+    private static Pins loadPins(Path file, List<String> problems) {
+        if (!Files.exists(file)) return new Pins();
         try {
-            if (Files.exists(file)) {
-                T v = GSON.fromJson(Files.readString(file), type);
-                if (v != null) return v;
-            }
+            Pins p = GSON.fromJson(Files.readString(file), Pins.class);
+            if (p == null) throw new IOException("empty file");
+            if (p.accounts == null) p.accounts = new java.util.TreeMap<>();
+            if (p.names == null) p.names = new java.util.TreeMap<>();
+            p.accounts.values().removeIf(java.util.Objects::isNull);
+            return p;
         } catch (Exception e) {
-            // corrupted file: start fresh rather than refuse to work
+            String aside = file.getFileName() + ".corrupt-" + System.currentTimeMillis();
+            try {
+                Files.move(file, file.resolveSibling(aside));
+            } catch (IOException ignored) {
+                // it is replaced at the next save then
+            }
+            problems.add(file.getFileName() + " was damaged and has been moved aside (" + aside
+                    + "); devices you trusted by hand must be trusted again");
+            return new Pins();
         }
-        return fallback;
+    }
+
+    /**
+     * Reads the replay history. If it is missing or damaged for a device that existed before, old
+     * messages could be replays we no longer recognise: everything sent before now is refused.
+     */
+    private static SeenCache loadSeen(Path file, boolean newDevice, List<String> problems) {
+        String problem;
+        if (!Files.exists(file)) {
+            if (newDevice) return new SeenCache();
+            problem = "is missing";
+        } else {
+            try {
+                SeenCache c = GSON.fromJson(Files.readString(file), SeenCache.class);
+                if (c != null && c.ids != null) return c;
+                problem = "is damaged";
+            } catch (Exception e) {
+                problem = "is damaged";
+            }
+        }
+        problems.add(file.getFileName() + " " + problem + "; messages sent before now are refused, because they could be replays");
+        return SeenCache.afterLostHistory(System.currentTimeMillis());
     }
 
     private void savePins() {
-        String json;
-        synchronized (pins) {
-            json = GSON.toJson(pins);
+        // One save at a time, serialized under the lock, so saves never overlap or go backwards.
+        synchronized (saveLock) {
+            String json;
+            synchronized (pins) {
+                json = GSON.toJson(pins);
+            }
+            if (json.equals(pinsSaved)) return;
+            if (write(config.stateDir.resolve("pins.json"), json, "trust changes are lost at restart")) pinsSaved = json;
         }
-        writeQuietly(config.stateDir.resolve("pins.json"), json);
     }
 
     private void saveSeen() {
-        String json;
-        synchronized (seen) {
-            json = GSON.toJson(seen);
+        synchronized (saveLock) {
+            String json;
+            synchronized (seen) {
+                json = GSON.toJson(seen);
+            }
+            write(config.stateDir.resolve("seen.json"), json, "old messages could be replayed after a restart");
         }
-        writeQuietly(config.stateDir.resolve("seen.json"), json);
     }
 
-    private void writeQuietly(Path file, String json) {
+    private boolean write(Path file, String json, String consequence) {
         try {
             writePrivate(file, json);
+            return true;
         } catch (IOException e) {
-            listener.onNotice("could not save " + file.getFileName() + ": " + e.getMessage());
+            listener.onWarning("could not save " + file.getFileName() + " (" + e.getMessage() + "); " + consequence);
+            return false;
         }
     }
+
+    private static final AtomicLong TMP_COUNTER = new AtomicLong();
 
     /** Atomically writes a file readable only by the current user (where the OS supports it). */
     static void writePrivate(Path file, String content) throws IOException {
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(tmp, content, StandardCharsets.UTF_8);
+        // Each write has its own temporary file, so two writes can never mix.
+        Path tmp = file.resolveSibling(file.getFileName() + "." + ProcessHandle.current().pid() + "." + TMP_COUNTER.incrementAndGet() + ".tmp");
         try {
-            Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"));
-        } catch (UnsupportedOperationException e) {
-            // Windows: the user profile directory is already private
+            Files.writeString(tmp, content, StandardCharsets.UTF_8);
+            try {
+                Files.setPosixFilePermissions(tmp, PosixFilePermissions.fromString("rw-------"));
+            } catch (UnsupportedOperationException e) {
+                // Windows: the user profile directory is already private
+            }
+            try {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
         }
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 }

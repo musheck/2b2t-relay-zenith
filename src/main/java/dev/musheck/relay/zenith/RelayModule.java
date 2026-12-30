@@ -203,7 +203,18 @@ public class RelayModule extends Module {
         @Override
         public void onNotice(String text) {
             info("relay: {}", text);
-            if (text.startsWith("blocked") || text.startsWith("dropped")) tellPlayer(text);
+        }
+
+        @Override
+        public void onWarning(String text) {
+            warn("relay: {}", text);
+            tellPlayer(text);
+        }
+
+        @Override
+        public void onBlocked(UUID from, String text) {
+            warn("relay: {}", text);
+            if (!PLAYER_LISTS.getIgnoreList().contains(from)) tellPlayer(text);
         }
 
         @Override

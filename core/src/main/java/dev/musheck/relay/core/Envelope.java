@@ -162,7 +162,7 @@ public final class Envelope {
                         .onUnmappableCharacter(CodingErrorAction.REPORT)
                         .decode(ByteBuffer.wrap(t))
                         .toString();
-                return new Plaintext(ts, id, to, text);
+                return new Plaintext(ts, id, to, Codec.cleanText(text));
             } catch (CharacterCodingException e) {
                 throw new ProtocolException("plaintext is not UTF-8");
             }

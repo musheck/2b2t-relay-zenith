@@ -64,6 +64,25 @@ public final class Codec {
         return name != null && USERNAME.matcher(name).matches();
     }
 
+    /**
+     * Makes message text safe to show in a chat line (PROTOCOL.md 6.3): line breaks and tabs become
+     * spaces; other control characters, Minecraft's § formatting marker, Unicode line separators
+     * and bidirectional overrides are removed. Without this a sender could fake extra chat lines
+     * or recolour text. Applied to every received message and before sending.
+     */
+    public static String cleanText(String text) {
+        StringBuilder sb = new StringBuilder(text.length());
+        text.codePoints().forEach(c -> {
+            if (c == '\n' || c == '\r' || c == '\t') {
+                sb.append(' ');
+            } else if (!Character.isISOControl(c) && c != 0xA7 && c != 0x2028 && c != 0x2029
+                    && !(c >= 0x202A && c <= 0x202E) && !(c >= 0x2066 && c <= 0x2069)) {
+                sb.appendCodePoint(c);
+            }
+        });
+        return sb.toString();
+    }
+
     static byte[] concat(byte[]... parts) {
         int n = 0;
         for (byte[] p : parts) n += p.length;

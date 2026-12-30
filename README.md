@@ -32,9 +32,25 @@ the launcher and restart ZenithProxy.
 | `relay addServer <address>` / `removeServer` | treat another server address as 2b2t |
 | `relay showToPlayer on/off` | show relay whispers to the connected player (turn off if that player runs the 2B2T Relay mod, which shows them itself) |
 | `relay refresh` | reconnect to the relay |
-| `relay trust <player>` | accept a player's new devices after checking with them |
-| `relay verify <player>` | safety number to compare with that player |
-| `relay devices [player]` | list devices and how far they are trusted |
+| `relay devices [player]` | list devices: Mojang-verified or not, used or not |
+| `relay verify <player>` | safety number to compare with that player outside the relay |
+| `relay trust <player> <device>` | use one device that is not Mojang-verified |
+| `relay untrust <player>` | take that back |
+
+## Who your messages are encrypted to
+
+A device is only used automatically if its key is signed with that player's Mojang profile key.
+The relay does not have that key, so it cannot add a device of its own to anyone's account.
+
+Some installs cannot get a Mojang signature and show up as **NOT verified** in `relay devices`.
+Messages to and from such a device are blocked until you trust that exact device with
+`relay trust <player> <device>`. Before you do, compare `relay verify <player>` with the other
+player outside the relay (voice chat, in person): if the numbers differ, do not trust it. A
+message that was blocked is not kept, so ask them to send it again afterwards.
+
+Versions before 0.2.0 trusted an unverified device the first time they saw a player, which let a
+dishonest relay operator read messages. Update, and do not use older versions. After updating,
+unverified devices you used before have to be trusted again by hand.
 
 Settings live in `plugins/config/relay2b2t.json`; keys and pins in
 `plugins/config/relay2b2t/<account uuid>/` (keep that folder private).

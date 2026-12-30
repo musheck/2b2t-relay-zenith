@@ -15,7 +15,24 @@ public final class SeenCache {
     /** Messages with a timestamp at or below this are refused (their ids may have been forgotten). */
     public long floor;
 
+    /**
+     * When the history is lost, messages up to this much older than "now" are still accepted, so a
+     * sender whose clock is slightly behind is not refused.
+     */
+    static final long LOST_HISTORY_SLACK_MS = 2L * 60_000L;
+
     public enum Result { NEW, DUPLICATE, TOO_OLD }
+
+    /**
+     * The cache to use when the saved history of an existing device is missing or damaged: old
+     * messages could be replays we no longer recognise, so everything sent before now is refused.
+     */
+    public static SeenCache afterLostHistory(long nowMs) {
+        SeenCache c = new SeenCache();
+        c.floor = nowMs - LOST_HISTORY_SLACK_MS;
+        return c;
+    }
+
 
     public synchronized Result insert(byte[] id, long sentMs, long nowMs) {
         if (sentMs <= floor) return Result.TOO_OLD;

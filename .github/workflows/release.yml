@@ -1,27 +1,39 @@
 # Builds the plugin and attaches the jar to the GitHub release.
 # Trigger: push a tag like v0.1.0 (matching plugin_version in gradle.properties),
 # or publish a release for such a tag on GitHub. Run it by hand to just get the jar as an artifact.
+#
+# Files of a published release are never replaced: to fix a release, publish a new version.
+# Each jar gets a signed build attestation (built by this workflow, from this repository, at the
+# tagged commit). Check a download with:
+#   gh attestation verify <file>.jar --repo musheck/2b2t-relay-zenith
+# Actions are pinned to full commit hashes, so a changed tag upstream cannot change the build.
 name: Release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release-${{ github.ref }}
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write # store the attestation
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           # 25 to build; the jar targets Java 21
           java-version: "25"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
       - name: Check tag matches plugin version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -34,7 +46,12 @@ jobs:
           mkdir dist
           cp build/libs/*.jar dist/
           cd dist && sha256sum *.jar > SHA256SUMS && cat SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - name: Attest
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.jar
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: jars
           path: dist/*
@@ -45,7 +62,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            # No --clobber: this fails if the release already has one of these files.
+            gh release upload "$GITHUB_REF_NAME" dist/*
           else
             gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
           fi

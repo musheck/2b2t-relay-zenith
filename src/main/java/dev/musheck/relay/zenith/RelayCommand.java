@@ -45,7 +45,8 @@ public class RelayCommand extends Command {
                 "removeServer <address>",
                 "showToPlayer on/off",
                 "refresh",
-                "trust <player>",
+                "trust <player> [device]",
+                "untrust <player>",
                 "verify <player>",
                 "devices [player]"
             )
@@ -109,14 +110,26 @@ public class RelayCommand extends Command {
                 module().refresh();
                 c.getSource().getEmbed().title("Reconnecting to the relay");
             }))
-            .then(literal("trust").then(argument("player", word()).executes(c -> {
-                return withClient(c, (rc, uuid) -> rc.trust(uuid).thenApply(p ->
-                    "Trusting " + p.devices().size() + " device(s) of " + p.name()));
+            // Only needed for a device that is not Mojang-verified: name the exact device, after
+            // comparing safety numbers with its owner.
+            .then(literal("trust").then(argument("player", word())
+                .executes(c -> {
+                    return devices(c, getString(c, "player"));
+                })
+                .then(argument("device", word()).executes(c -> {
+                    return withClient(c, (rc, uuid) -> rc.trust(uuid, getString(c, "device")).thenApply(id ->
+                        "Now using device " + id + " of " + getString(c, "player")
+                            + ". Messages from it are marked as not Mojang-verified."));
+                }))))
+            .then(literal("untrust").then(argument("player", word()).executes(c -> {
+                return withClient(c, (rc, uuid) -> CompletableFuture.completedFuture(
+                    "Removed your trust for " + rc.untrust(uuid) + " device(s) of " + getString(c, "player")));
             })))
             .then(literal("verify").then(argument("player", word()).executes(c -> {
                 return withClient(c, (rc, uuid) -> rc.safetyNumber(uuid).thenApply(n ->
                     "Safety number with " + getString(c, "player") + ": " + n
-                        + "\nCompare it with them; it is the same on both sides."));
+                        + "\nCompare it with them outside the relay (voice, Discord). It is the same for both of you;"
+                        + " if it differs, do not trust any unverified device."));
             })))
             .then(literal("devices")
                 .executes(c -> {
@@ -138,7 +151,8 @@ public class RelayCommand extends Command {
             .addField("On 2b2t", m.on2b2t() ? "yes" : "no")
             .addField("Show to player", toggleStr(CONFIG.showToPlayer))
             .addField("Relay", c != null
-                ? "connected, device " + c.deviceId() + (c.verified() ? " (Mojang-verified)" : " (unverified)")
+                ? "connected, device " + RelayClient.shortId(Codec.unb64(c.deviceId()))
+                    + (c.verified() ? " (Mojang-verified)" : " (NOT verified: others must trust this device by hand)")
                 : "not connected" + (m.lastError().isEmpty() ? "" : " (" + m.lastError() + ")"));
     }
 
@@ -153,14 +167,20 @@ public class RelayCommand extends Command {
             CompletableFuture<UUID> uuid = player == null ? CompletableFuture.completedFuture(rc.uuid()) : module().uuidOf(player);
             RelayClient.Peer p = uuid.thenCompose(rc::lookup).get(20, TimeUnit.SECONDS);
             StringBuilder sb = new StringBuilder();
+            boolean unused = false;
             for (Pins.Decision d : p.devices()) {
-                sb.append(Codec.b64(d.bundle().device()))
-                    .append(d.trust() == Bundle.Trust.VERIFIED ? " verified" : " unverified")
-                    .append(d.accepted() ? ", trusted" : ", NOT trusted")
+                sb.append(RelayClient.shortId(d.bundle().device()))
+                    .append(d.trust() == Bundle.Trust.VERIFIED ? "  Mojang-verified" : "  NOT verified")
+                    .append(d.accepted() ? ", used" : ", NOT used")
                     .append(d.note() == null ? "" : " (" + d.note() + ")")
                     .append('\n');
+                unused |= !d.accepted();
             }
-            c.getSource().getEmbed().title("Devices of " + p.name()).description(sb.isEmpty() ? "none" : sb.toString());
+            if (unused) {
+                sb.append("To use a device that is not verified: relay verify ").append(p.name())
+                    .append(", then relay trust ").append(p.name()).append(" <device>");
+            }
+            c.getSource().getEmbed().title("Devices of " + p.name()).description(sb.isEmpty() ? "none on this relay" : sb.toString());
             return OK;
         } catch (Exception e) {
             return fail(c, message(e));
