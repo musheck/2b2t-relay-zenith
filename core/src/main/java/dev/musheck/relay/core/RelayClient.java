@@ -46,7 +46,11 @@ public final class RelayClient {
     static final Gson GSON = new GsonBuilder().disableHtmlEscaping()
             .registerTypeAdapter(Pins.Device.class, Pins.DEVICE_JSON).create();
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
-    private static final long MAX_AGE_MS = 7L * 86_400_000L;
+    /**
+     * Messages are for the moment: one that took longer than this to arrive is discarded, so a
+     * device that comes back after a while is not flooded and a bot does not act on old commands.
+     */
+    public static final long MAX_AGE_MS = 15L * 60_000L;
     private static final long MAX_FUTURE_MS = 5L * 60_000L;
     private static final int WATCH_MAX = 200;
     /** How often to ask Mojang for its signing keys again while they are unavailable. */
@@ -120,6 +124,18 @@ public final class RelayClient {
         }
     }
 
+    /** A message that arrived more than {@link #MAX_AGE_MS} after it was sent. */
+    private static final class Expired extends RuntimeException {
+        final UUID from;
+        final String name;
+
+        Expired(UUID from, String name) {
+            super("message expired");
+            this.from = from;
+            this.name = name;
+        }
+    }
+
     private static final class Blocked extends RuntimeException {
         final UUID from;
         final String device;
@@ -152,6 +168,9 @@ public final class RelayClient {
     private boolean retryScheduled;
     /** Sender devices whose blocked messages were already reported in this session. */
     private final java.util.Set<String> blockedReported = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<UUID> expiredReported = ConcurrentHashMap.newKeySet();
+    /** Tests only: shifts the time written into sent messages, to produce old ones. */
+    volatile long sendClockOffsetMs;
     private final Object saveLock = new Object();
     private String pinsSaved = "";
     private long mojangTriedMs;
@@ -639,7 +658,7 @@ public final class RelayClient {
                 }
             }
             byte[] id = Crypto.random(16);
-            byte[] pt = new Envelope.Plaintext(System.currentTimeMillis(), id, to, text).encode();
+            byte[] pt = new Envelope.Plaintext(System.currentTimeMillis() + sendClockOffsetMs, id, to, text).encode();
             Envelope env = Envelope.seal(keys, session.uuid(), recipients, id, pt);
             JsonObject m = new JsonObject();
             m.addProperty("t", "send");
@@ -673,7 +692,13 @@ public final class RelayClient {
                 return false;
             }
             // Bad crypto, a replay or an untrusted sender will never get better.
-            if (c instanceof Blocked b) {
+            if (c instanceof Expired x) {
+                // Discarded without showing it; mentioned once per sender, not once per message.
+                if (expiredReported.add(x.from)) {
+                    listener.onNotice("discarded messages from " + x.name + " that were more than "
+                            + MAX_AGE_MS / 60_000L + " minutes old");
+                }
+            } else if (c instanceof Blocked b) {
                 // Once per device and session, so an untrusted sender cannot flood the chat.
                 if (blockedReported.add(b.from + "/" + b.device)) listener.onBlocked(b.from, b.getMessage());
             } else {
@@ -740,9 +765,8 @@ public final class RelayClient {
         if (!fromSelf && !pt.to().equals(session.uuid())) throw new ProtocolException("message was addressed to someone else");
         long now = System.currentTimeMillis();
         // Compared without subtracting the sender's value: an extreme timestamp must not overflow.
-        if (pt.timestampMs() < now - MAX_AGE_MS || pt.timestampMs() > now + MAX_FUTURE_MS) {
-            throw new ProtocolException("timestamp outside the allowed window");
-        }
+        if (pt.timestampMs() > now + MAX_FUTURE_MS) throw new ProtocolException("timestamp is in the future");
+        if (pt.timestampMs() < now - MAX_AGE_MS) throw new Expired(from, peer.name());
         switch (seen.insert(id, pt.timestampMs(), now)) {
             case DUPLICATE -> {
                 return null;

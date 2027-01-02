@@ -119,6 +119,44 @@ class LiveRelayTest {
         carl2.client().close();
     }
 
+    /**
+     * A message that was sent more than 15 minutes ago is discarded: not shown, not handed to a
+     * bot, and mentioned once per sender instead of once per message.
+     */
+    @Test
+    void messagesOlderThanFifteenMinutesAreDiscarded() throws Exception {
+        Path tmp = Files.createTempDirectory("relay-live");
+        String an = "JAmy" + (System.nanoTime() % 1000), bn = "JBen" + (System.nanoTime() % 1000);
+        Client amy = connect(an, tmp.resolve("a"));
+        Client ben = connect(bn, tmp.resolve("b"));
+        UUID benUuid = ben.client().uuid();
+
+        amy.client().sendClockOffsetMs = -16 * 60_000L;
+        amy.client().sendText(benUuid, "old 1").get(10, TimeUnit.SECONDS);
+        amy.client().sendClockOffsetMs = -3 * 3_600_000L;
+        amy.client().sendText(benUuid, "old 2").get(10, TimeUnit.SECONDS);
+        amy.client().sendClockOffsetMs = -14 * 60_000L;
+        amy.client().sendText(benUuid, "recent").get(10, TimeUnit.SECONDS);
+
+        int notes = 0;
+        RelayClient.Incoming shown = null;
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (shown == null && System.currentTimeMillis() < deadline) {
+            Object o = ben.events().poll(500, TimeUnit.MILLISECONDS);
+            if (o instanceof RelayClient.Incoming m) shown = m;
+            else if (o instanceof String t && t.contains("15 minutes old")) notes++;
+            else assertFalse(o instanceof String t && t.startsWith("warning"), String.valueOf(o));
+        }
+        assertNotNull(shown, "the recent message never arrived");
+        assertEquals("recent", shown.text());
+        assertEquals(1, notes);
+        for (Object o; (o = ben.events().poll(1, TimeUnit.SECONDS)) != null; ) {
+            assertFalse(o instanceof RelayClient.Incoming, "an old message was shown: " + o);
+        }
+        amy.client().close();
+        ben.client().close();
+    }
+
     @Test
     void javaClientsTalkThroughRustRelay() throws Exception {
         Path tmp = Files.createTempDirectory("relay-live");

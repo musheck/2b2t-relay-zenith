@@ -14,6 +14,10 @@ Works together with the 2B2T Relay Fabric mod.
   auto reply and other plugins (e.g. pearl bots) handle them like in-game whispers. They are also
   shown to the connected player in 2b2t's whisper format with a ✉ in front.
 - Players on ZenithProxy's `ignore` list are ignored on the relay too.
+- Messages are for the moment. While the account is not connected, a message waits for up to 15
+  minutes (at most 10 per sender) and is discarded after that. Anything that arrives more than 15
+  minutes after it was sent is dropped and never becomes a whisper event, so a bot that comes
+  back online does not act on old commands.
 
 ## Install
 
